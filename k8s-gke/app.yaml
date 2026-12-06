@@ -32,7 +32,7 @@ spec:
       containers:
         - name: web
           # Your image in Google Artifact Registry (Montréal region)
-          image: northamerica-northeast1-docker.pkg.dev/project-a6f5f71f-c47b-4954-8c8/expense/expense-tracker:v1
+          image: northamerica-northeast1-docker.pkg.dev/project-a6f5f71f-c47b-4954-8c8/expense/expense-tracker:1.0.0
           ports:
             - containerPort: 8080
           envFrom:

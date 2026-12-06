@@ -176,7 +176,6 @@ def index():
         prev_month=shift_month(first_day, -1).strftime("%Y-%m"),
         next_month=shift_month(first_day, 1).strftime("%Y-%m"),
         today=date.today().isoformat(),
-        pod=os.getenv("HOSTNAME", "local"),
     )
 
 
