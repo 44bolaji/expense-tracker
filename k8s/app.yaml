@@ -1,0 +1,76 @@
+# The expense tracker web app.
+
+# 1) Settings that aren't secret (change these freely)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: expense-config
+data:
+  CURRENCY: "$"
+  MONTHLY_BUDGET: "1000"     # set to "0" to hide the budget bar
+  DB_HOST: postgres          # the name of the Postgres Service
+  DB_NAME: expenses
+---
+# 2) The app itself: 2 copies
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: expense-tracker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: expense-tracker
+  template:
+    metadata:
+      labels:
+        app: expense-tracker
+    spec:
+      containers:
+        - name: web
+          image: expense-tracker:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef: { name: expense-config }
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: expense-db, key: username }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: expense-db, key: password }
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: expense-db, key: secret-key }
+            - name: APP_PASSWORD        # optional locally: no login if the key is missing
+              valueFrom:
+                secretKeyRef: { name: expense-db, key: app-password, optional: true }
+          readinessProbe:            # can it reach the database? if not, stop sending it traffic
+            httpGet: { path: /readyz, port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:             # is the process alive? if not, restart it
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits:   { cpu: 300m, memory: 256Mi }
+---
+# 3) One address for both copies.
+# NodePort opens port 30081 on the cluster's node; kind-config.yaml maps that
+# to http://localhost:8081 on your computer, so no port-forward is needed.
+apiVersion: v1
+kind: Service
+metadata:
+  name: expense-tracker
+spec:
+  type: NodePort
+  selector:
+    app: expense-tracker
+  ports:
+    - port: 80
+      targetPort: 8080
+      nodePort: 30081

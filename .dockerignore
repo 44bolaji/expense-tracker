@@ -1,0 +1,10 @@
+.git
+.gitignore
+__pycache__/
+*.pyc
+*.db
+instance/
+k8s/
+k8s-gke/
+kind-config.yaml
+README.md

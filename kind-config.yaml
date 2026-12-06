@@ -1,0 +1,14 @@
+# Local Kubernetes cluster for the expense tracker.
+# Maps http://localhost:8081 on this computer to NodePort 30081 inside the cluster,
+# so the app is reachable without running "kubectl port-forward".
+# listenAddress 127.0.0.1 = only this computer can open it (your spending stays private).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: dev
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30081
+        hostPort: 8081
+        listenAddress: "127.0.0.1"
+        protocol: TCP

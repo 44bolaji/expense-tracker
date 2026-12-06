@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in · Expense Tracker</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main class="login-wrap">
+  <form method="post" class="card login">
+    <h1>Expense Tracker</h1>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for kind, text in messages %}<p class="flash {{ kind }}">{{ text }}</p>{% endfor %}
+    {% endwith %}
+    <label>Password
+      <input type="password" name="password" autocomplete="current-password" required autofocus>
+    </label>
+    <button type="submit">Log in</button>
+  </form>
+</main>
+</body>
+</html>

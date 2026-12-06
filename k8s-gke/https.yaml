@@ -1,0 +1,38 @@
+# HTTPS for the expense tracker on GKE.
+# Domain: expenses.bolajiowola.dev (DNS "A" record on Cloudflare, "DNS only")
+# pointing at the static IP "expense-ip" (8.232.233.9).
+
+# 1) Google issues and auto-renews a free HTTPS certificate for your domain
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: expense-cert
+spec:
+  domains:
+    - expenses.bolajiowola.dev
+---
+# 2) Settings for the front of the load balancer: send http:// visitors to https://
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+  name: expense-frontend
+spec:
+  redirectToHttps:
+    enabled: true
+---
+# 3) The Ingress: Google's global HTTPS load balancer in front of your app
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: expense-ingress
+  annotations:
+    kubernetes.io/ingress.class: "gce"                          # use Google's external load balancer
+    kubernetes.io/ingress.global-static-ip-name: expense-ip     # the IP you reserved (never changes)
+    networking.gke.io/managed-certificates: expense-cert        # attach the certificate above
+    networking.gke.io/v1beta1.FrontendConfig: expense-frontend  # turn on the http -> https redirect
+spec:
+  defaultBackend:
+    service:
+      name: expense-tracker
+      port:
+        number: 80

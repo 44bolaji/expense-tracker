@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Expenses · {{ month.strftime('%B %Y') }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1>Expense Tracker</h1>
+    <nav class="months">
+      <a href="{{ url_for('index', month=prev_month) }}" aria-label="Previous month">&larr;</a>
+      <span>{{ month.strftime('%B %Y') }}</span>
+      <a href="{{ url_for('index', month=next_month) }}" aria-label="Next month">&rarr;</a>
+      {% if login_enabled %}
+      <form method="post" action="{{ url_for('logout') }}" class="logout"><button class="ghost">Log out</button></form>
+      {% endif %}
+    </nav>
+  </header>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for kind, text in messages %}<p class="flash {{ kind }}">{{ text }}</p>{% endfor %}
+  {% endwith %}
+
+  <section class="summary">
+    <div class="card stat">
+      <span class="label">Spent this month</span>
+      <span class="value">{{ total | money }}</span>
+      {% if budget > 0 %}
+        {% set pct = (total / budget * 100) | float %}
+        <div class="bar {% if pct > 100 %}over{% elif pct > 80 %}warn{% endif %}">
+          <div style="width: {{ [pct, 100] | min }}%"></div>
+        </div>
+        <span class="hint">
+          {% if total <= budget %}{{ (budget - total) | money }} left of {{ budget | money }}
+          {% else %}{{ (total - budget) | money }} over your {{ budget | money }} budget{% endif %}
+        </span>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h2>By category</h2>
+      {% if by_category %}
+        <ul class="cats">
+        {% for cat, amount in by_category %}
+          <li>
+            <span class="cat">{{ cat }}</span>
+            <span class="amt">{{ amount | money }}</span>
+            <div class="bar thin"><div style="width: {{ (amount / biggest * 100) | float }}%"></div></div>
+          </li>
+        {% endfor %}
+        </ul>
+      {% else %}
+        <p class="empty">Nothing yet for this month.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Add an expense</h2>
+    <form method="post" action="{{ url_for('add') }}" class="add">
+      <label>Amount
+        <input name="amount" type="number" step="0.01" min="0.01" inputmode="decimal" required placeholder="0.00">
+      </label>
+      <label>Category
+        <select name="category" required>
+          {% for c in categories %}<option>{{ c }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Date
+        <input name="spent_on" type="date" value="{{ today }}" required>
+      </label>
+      <label class="wide">Note
+        <input name="note" maxlength="200" placeholder="e.g. Groceries at Sobeys">
+      </label>
+      <button type="submit">Add</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="list-head">
+      <h2>{{ month.strftime('%B') }} expenses</h2>
+      {% if expenses %}<a class="export" href="{{ url_for('export_csv', month=month.strftime('%Y-%m')) }}">Download CSV</a>{% endif %}
+    </div>
+    {% if expenses %}
+    <table>
+      <thead><tr><th>Date</th><th>Category</th><th>Note</th><th class="num">Amount</th><th></th></tr></thead>
+      <tbody>
+      {% for e in expenses %}
+        <tr>
+          <td>{{ e.spent_on.strftime('%b %d') }}</td>
+          <td>{{ e.category }}</td>
+          <td class="note">{{ e.note }}</td>
+          <td class="num">{{ e.amount | money }}</td>
+          <td>
+            <form method="post" action="{{ url_for('delete', expense_id=e.id) }}" onsubmit="return confirm('Delete this expense?')">
+              <input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}">
+              <button class="del" aria-label="Delete">&times;</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p class="empty">No expenses recorded for {{ month.strftime('%B %Y') }}.</p>
+    {% endif %}
+  </section>
+
+  <footer>Served by pod <code>{{ pod }}</code></footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,77 @@
+# The expense tracker on Google Kubernetes Engine (Autopilot).
+# Differences from the local version (k8s/app.yaml):
+#   - image comes from Google Artifact Registry instead of your laptop
+#   - a login password is REQUIRED (the app is on the public internet)
+#   - visitors reach it through the HTTPS Ingress in https.yaml (https://expenses.bolajiowola.dev)
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: expense-config
+data:
+  CURRENCY: "$"
+  MONTHLY_BUDGET: "1000"     # set to "0" to hide the budget bar
+  DB_HOST: postgres
+  DB_NAME: expenses
+  COOKIE_SECURE: "true"      # login cookie is only ever sent over HTTPS
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: expense-tracker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: expense-tracker
+  template:
+    metadata:
+      labels:
+        app: expense-tracker
+    spec:
+      containers:
+        - name: web
+          # Your image in Google Artifact Registry (Montréal region)
+          image: northamerica-northeast1-docker.pkg.dev/project-a6f5f71f-c47b-4954-8c8/expense/expense-tracker:v1
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef: { name: expense-config }
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: expense-db, key: username }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: expense-db, key: password }
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: expense-db, key: secret-key }
+            - name: APP_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: expense-db, key: app-password }
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits:   { cpu: 250m, memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: expense-tracker
+  annotations:
+    cloud.google.com/neg: '{"ingress": true}'   # let the HTTPS load balancer (Ingress) send traffic straight to pods
+spec:
+  type: ClusterIP            # internal only: the public entrance is the HTTPS Ingress (https.yaml)
+  selector:
+    app: expense-tracker
+  ports:
+    - port: 80
+      targetPort: 8080
