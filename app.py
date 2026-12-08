@@ -3,14 +3,20 @@ import csv
 import hmac
 import io
 import os
+import re
 import time
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
-from flask import Flask, Response, flash, redirect, render_template, request, session, url_for
+from flask import Flask, Response, flash, jsonify, redirect, render_template, request, session, url_for
 from urllib.parse import quote_plus
+from zoneinfo import ZoneInfo
 
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 from flask_sqlalchemy import SQLAlchemy
+from flask_wtf.csrf import CSRFError, CSRFProtect
+from werkzeug.middleware.proxy_fix import ProxyFix
 from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -48,6 +54,8 @@ app.config.update(
 )
 
 CURRENCY = os.getenv("CURRENCY", "$")
+TIMEZONE = ZoneInfo(os.getenv("TIMEZONE", "America/Halifax"))  # "today" means today where you live
+API_TOKEN = os.getenv("API_TOKEN", "")  # lets your iPhone add expenses automatically
 MONTHLY_BUDGET = Decimal(os.getenv("MONTHLY_BUDGET", "0") or "0")
 CATEGORIES = [
     "Food & Groceries", "Eating Out", "Transport", "Rent & Bills",
@@ -55,6 +63,58 @@ CATEGORIES = [
 ]
 
 db = SQLAlchemy(app)
+
+# --- Security layers (defense in depth) --------------------------------------
+# Behind Google's load balancer the visitor's real IP is in X-Forwarded-For.
+# PROXY_HOPS=2 on GKE (client IP, then the load balancer); 0 when running locally.
+PROXY_HOPS = int(os.getenv("PROXY_HOPS", "0"))
+if PROXY_HOPS:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=PROXY_HOPS, x_proto=1)
+
+# Rate limiting with a proven library (Flask-Limiter). Limits are per IP address.
+limiter = Limiter(get_remote_address, app=app, storage_uri="memory://", default_limits=[])
+
+# CSRF protection: every form carries a secret token that other websites can't know.
+app.config["WTF_CSRF_TIME_LIMIT"] = None  # token lasts as long as the login session
+csrf = CSRFProtect(app)
+
+SECURE_HEADERS = {
+    # Only load scripts, styles and images from this site; never allow framing.
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+}
+
+
+@app.after_request
+def add_security_headers(response):
+    for name, value in SECURE_HEADERS.items():
+        response.headers.setdefault(name, value)
+    if app.config["SESSION_COOKIE_SECURE"]:
+        # Tell browsers: only ever use HTTPS for this site, for the next year.
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if request.endpoint not in ("static",):
+        response.headers["Cache-Control"] = "no-store"  # don't keep financial pages in caches
+    return response
+
+
+@app.errorhandler(CSRFError)
+def csrf_failed(err):
+    flash("Your session expired. Please try again.", "error")
+    return redirect(url_for("login" if APP_PASSWORD and not session.get("logged_in") else "index"))
+
+
+@app.errorhandler(429)
+def too_many_requests(err):
+    if request.path.startswith("/api/"):
+        return jsonify(error="too many requests, slow down"), 429
+    flash("Too many attempts. Wait 15 minutes and try again.", "error")
+    return render_template("login.html"), 429
 
 
 class Expense(db.Model):
@@ -81,12 +141,62 @@ def init_db(retries=15, delay=3):
 
 
 # --- Helpers -----------------------------------------------------------------
+def today():
+    """Today's date in your time zone (the server itself runs on UTC)."""
+    return datetime.now(TIMEZONE).date()
+
+
+# Merchant name -> category, checked in order (first match wins).
+CATEGORY_RULES = [
+    ("Eating Out", ["uber eats", "doordash", "skipthedishes", "skip the dishes", "tim hortons",
+                    "starbucks", "mcdonald", "subway", "a&w", "wendy", "burger", "pizza", "kfc",
+                    "popeyes", "restaurant", "cafe", "coffee", "sushi", "bar & grill", "pub"]),
+    ("Food & Groceries", ["sobeys", "superstore", "no frills", "nofrills", "loblaw", "walmart",
+                          "costco", "food basics", "foodland", "save easy", "metro", "farm",
+                          "grocery", "market", "bulk barn"]),
+    ("Transport", ["uber", "lyft", "esso", "irving", "petro", "shell", "ultramar", "gas",
+                   "transit", "parking", "air canada", "westjet", "via rail", "maritime bus"]),
+    ("Rent & Bills", ["rogers", "bell", "fido", "koodo", "virgin", "telus", "freedom",
+                      "nova scotia power", "eastlink", "insurance", "rent"]),
+    ("Health & Fitness", ["shoppers drug", "lawtons", "pharma", "goodlife", "fit4less",
+                          "gym", "dental", "clinic", "sport chek"]),
+    ("Entertainment", ["netflix", "spotify", "disney", "cineplex", "steam", "playstation",
+                       "xbox", "nintendo", "apple music", "youtube", "ticketmaster"]),
+    ("Education", ["udemy", "coursera", "chapters", "indigo", "bookstore", "university", "college"]),
+    ("Shopping", ["amazon", "best buy", "winners", "canadian tire", "ikea", "h&m", "zara",
+                  "dollarama", "apple.com", "apple store", "the bay", "old navy", "nike", "adidas"]),
+]
+
+
+def guess_category(merchant):
+    name = (merchant or "").lower()
+    for category, keywords in CATEGORY_RULES:
+        if any(k in name for k in keywords):
+            return category
+    return "Other"
+
+
+def parse_amount(value):
+    """Turn '$12.34', 'CA$1,234.50', '12,34' or 12.34 into Decimal('12.34')."""
+    text = str(value).strip()
+    text = re.sub(r"[^0-9,.\-]", "", text)          # drop currency symbols, letters, spaces
+    if "," in text and "." in text:
+        text = text.replace(",", "")                   # 1,234.50 -> 1234.50
+    elif "," in text:
+        whole, _, frac = text.rpartition(",")
+        text = f"{whole.replace(',', '')}.{frac}" if len(frac) == 2 else text.replace(",", "")
+    amount = abs(Decimal(text)).quantize(Decimal("0.01"))
+    if amount <= 0:
+        raise InvalidOperation
+    return amount
+
+
 def parse_month(value):
     """'2026-12' -> date(2026, 12, 1). Falls back to the current month."""
     try:
         return datetime.strptime(value, "%Y-%m").date().replace(day=1)
     except (TypeError, ValueError):
-        return date.today().replace(day=1)
+        return today().replace(day=1)
 
 
 def shift_month(first_day, step):
@@ -105,8 +215,8 @@ def month_expenses(first_day):
 def require_login():
     if not APP_PASSWORD:
         return None
-    if request.endpoint in ("login", "healthz", "readyz", "static"):
-        return None
+    if request.endpoint in ("login", "healthz", "readyz", "static", "api_add_expense"):
+        return None  # the API checks its own token instead
     if not session.get("logged_in"):
         return redirect(url_for("login", next=request.full_path if request.method == "GET" else None))
     return None
@@ -124,6 +234,7 @@ def money(value):
 
 # --- Pages -------------------------------------------------------------------
 @app.route("/login", methods=["GET", "POST"])
+@limiter.limit("5 per 15 minutes", methods=["POST"])  # lockout after 5 failed tries
 def login():
     if not APP_PASSWORD:
         return redirect(url_for("index"))
@@ -138,7 +249,8 @@ def login():
             if not target.startswith("/") or target.startswith("//"):
                 target = url_for("index")
             return redirect(target)
-        time.sleep(1)  # slow down password guessing
+        time.sleep(1)  # slow down password guessing even more
+        app.logger.warning("Failed login from %s", request.remote_addr)
         flash("Wrong password.", "error")
     return render_template("login.html")
 
@@ -175,7 +287,7 @@ def index():
         month=first_day,
         prev_month=shift_month(first_day, -1).strftime("%Y-%m"),
         next_month=shift_month(first_day, 1).strftime("%Y-%m"),
-        today=date.today().isoformat(),
+        today=today().isoformat(),
     )
 
 
@@ -197,7 +309,7 @@ def add():
     try:
         spent_on = date.fromisoformat(request.form.get("spent_on", ""))
     except ValueError:
-        spent_on = date.today()
+        spent_on = today()
 
     note = request.form.get("note", "").strip()[:200]
     db.session.add(Expense(amount=amount, category=category, spent_on=spent_on, note=note))
@@ -232,6 +344,40 @@ def export_csv():
         mimetype="text/csv",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
+
+
+# --- API for the iPhone Shortcut ---------------------------------------------
+@app.route("/api/expenses", methods=["POST"])
+@csrf.exempt                      # the API uses its own token instead of a form token
+@limiter.limit("60 per hour")
+def api_add_expense():
+    """Called by the iPhone Shortcuts "Wallet" automation after each Apple Pay tap.
+
+    Expects:  Authorization: Bearer <API_TOKEN>
+    JSON:     {"merchant": "Sobeys", "amount": "$12.34"}
+    """
+    if not API_TOKEN:
+        return jsonify(error="API is turned off (no API_TOKEN set)"), 503
+    sent = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    if not hmac.compare_digest(sent.encode(), API_TOKEN.encode()):
+        time.sleep(1)
+        app.logger.warning("Rejected API call from %s", request.remote_addr)
+        return jsonify(error="unauthorized"), 401
+
+    data = request.get_json(silent=True) or request.form.to_dict()
+    try:
+        amount = parse_amount(data.get("amount", ""))
+    except (InvalidOperation, ValueError):
+        return jsonify(error="amount missing or not a number", received=data.get("amount")), 400
+
+    merchant = str(data.get("merchant") or "Unknown").strip()[:120]
+    category = data.get("category") if data.get("category") in CATEGORIES else guess_category(merchant)
+    note = f"{merchant} · Apple Pay"   # data minimization: the card used is not stored
+
+    expense = Expense(amount=amount, category=category, spent_on=today(), note=note[:200])
+    db.session.add(expense)
+    db.session.commit()
+    return jsonify(ok=True, id=expense.id, amount=str(amount), category=category, merchant=merchant), 201
 
 
 # --- Health checks used by Kubernetes ---------------------------------------

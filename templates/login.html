@@ -9,6 +9,7 @@
 <body>
 <main class="login-wrap">
   <form method="post" class="card login">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <h1>Expense Tracker</h1>
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for kind, text in messages %}<p class="flash {{ kind }}">{{ text }}</p>{% endfor %}

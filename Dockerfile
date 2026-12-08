@@ -18,4 +18,4 @@ USER appuser
 EXPOSE 8080
 
 # gunicorn is a production web server (Flask's built-in one is for development only)
-CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "1", "--threads", "4", "--timeout", "90", "app:app"]
+CMD ["gunicorn", "--config", "gunicorn.conf.py", "app:app"]

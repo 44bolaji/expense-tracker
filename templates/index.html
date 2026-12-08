@@ -15,7 +15,7 @@
       <span>{{ month.strftime('%B %Y') }}</span>
       <a href="{{ url_for('index', month=next_month) }}" aria-label="Next month">&rarr;</a>
       {% if login_enabled %}
-      <form method="post" action="{{ url_for('logout') }}" class="logout"><button class="ghost">Log out</button></form>
+      <form method="post" action="{{ url_for('logout') }}" class="logout"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="ghost">Log out</button></form>
       {% endif %}
     </nav>
   </header>
@@ -31,7 +31,7 @@
       {% if budget > 0 %}
         {% set pct = (total / budget * 100) | float %}
         <div class="bar {% if pct > 100 %}over{% elif pct > 80 %}warn{% endif %}">
-          <div style="width: {{ [pct, 100] | min }}%"></div>
+          <div data-pct="{{ [pct, 100] | min }}"></div>
         </div>
         <span class="hint">
           {% if total <= budget %}{{ (budget - total) | money }} left of {{ budget | money }}
@@ -48,7 +48,7 @@
           <li>
             <span class="cat">{{ cat }}</span>
             <span class="amt">{{ amount | money }}</span>
-            <div class="bar thin"><div style="width: {{ (amount / biggest * 100) | float }}%"></div></div>
+            <div class="bar thin"><div data-pct="{{ (amount / biggest * 100) | float }}"></div></div>
           </li>
         {% endfor %}
         </ul>
@@ -61,6 +61,7 @@
   <section class="card">
     <h2>Add an expense</h2>
     <form method="post" action="{{ url_for('add') }}" class="add">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Amount
         <input name="amount" type="number" step="0.01" min="0.01" inputmode="decimal" required placeholder="0.00">
       </label>
@@ -95,7 +96,8 @@
           <td class="note">{{ e.note }}</td>
           <td class="num">{{ e.amount | money }}</td>
           <td>
-            <form method="post" action="{{ url_for('delete', expense_id=e.id) }}" onsubmit="return confirm('Delete this expense?')">
+            <form method="post" action="{{ url_for('delete', expense_id=e.id) }}" class="confirm-delete">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}">
               <button class="del" aria-label="Delete">&times;</button>
             </form>
@@ -110,5 +112,6 @@
   </section>
 
 </main>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

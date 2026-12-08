@@ -7,6 +7,10 @@ A small web app for logging daily spending, built with Flask and PostgreSQL and 
 - Monthly total, optional monthly budget with a progress bar
 - Breakdown by category
 - Browse previous months, delete entries, export a month to CSV
+- **Apple Pay auto-logging:** an iPhone Shortcuts "Wallet" automation posts each tap-to-pay purchase to `POST /api/expenses` (token-protected); the merchant name picks the category
+
+## Security
+Rate-limited login, CSRF tokens, strict Content-Security-Policy and security headers, HTTPS-only cookies + HSTS, secrets in Kubernetes Secrets, non-root container, least-privilege IAM. See [SECURITY.md](SECURITY.md) for the threat model, risk register and roadmap.
 
 ## Tech
 - **Backend:** Python, Flask, SQLAlchemy, gunicorn
@@ -19,6 +23,8 @@ app.py              Flask app: routes, database model, health checks
 templates/          HTML page
 static/style.css    Styling
 Dockerfile          Builds the container image
+gunicorn.conf.py    Production web server settings
+SECURITY.md         Threat model, risk register, roadmap
 kind-config.yaml    Local cluster config: maps localhost:8081 to the app
 k8s/postgres.yaml   Database: storage, Deployment, Service
 k8s/app.yaml        App: settings (ConfigMap), Deployment (2 replicas), Service

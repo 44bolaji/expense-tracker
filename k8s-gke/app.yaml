@@ -14,6 +14,8 @@ data:
   DB_HOST: postgres
   DB_NAME: expenses
   COOKIE_SECURE: "true"      # login cookie is only ever sent over HTTPS
+  TIMEZONE: "America/Halifax"  # so "today" matches your local date
+  PROXY_HOPS: "2"            # real visitor IP is 2nd-last in X-Forwarded-For behind Google's load balancer
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -32,7 +34,7 @@ spec:
       containers:
         - name: web
           # Your image in Google Artifact Registry (Montréal region)
-          image: northamerica-northeast1-docker.pkg.dev/project-a6f5f71f-c47b-4954-8c8/expense/expense-tracker:1.0.0
+          image: northamerica-northeast1-docker.pkg.dev/project-a6f5f71f-c47b-4954-8c8/expense/expense-tracker:1.1.0
           ports:
             - containerPort: 8080
           envFrom:
@@ -50,6 +52,9 @@ spec:
             - name: APP_PASSWORD
               valueFrom:
                 secretKeyRef: { name: expense-db, key: app-password }
+            - name: API_TOKEN           # used by the iPhone Shortcut to add Apple Pay expenses
+              valueFrom:
+                secretKeyRef: { name: expense-db, key: api-token, optional: true }
           readinessProbe:
             httpGet: { path: /readyz, port: 8080 }
             initialDelaySeconds: 5

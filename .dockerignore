@@ -8,3 +8,5 @@ k8s/
 k8s-gke/
 kind-config.yaml
 README.md
+SECURITY.md
+CLAUDE.md
